@@ -1,0 +1,24 @@
+# Une seule réplique : le service porte l'état de la simulation et l'horloge.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reactor-core
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: reactor-core } }
+  template:
+    metadata: { labels: { app: reactor-core } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534 }
+      containers:
+        - name: reactor-core
+          image: tchernobyl/reactor-core
+          env: [{ name: NATS_URL, value: "nats://nats:4222" }]
+          ports: [{ name: health, containerPort: 8081 }]
+          readinessProbe: { httpGet: { path: /readyz, port: health } }
+          livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+          resources:
+            requests: { cpu: 100m, memory: 96Mi }
+            limits: { memory: 256Mi }

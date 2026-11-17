@@ -1,0 +1,9 @@
+# Expose NATS sur l'hôte pour `npm run dev` et pour lancer un service hors conteneur.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up nats
+# Ports changeables si déjà pris : NATS_PORT=14222 NATS_WS_PORT=18080 ...
+services:
+  nats:
+    ports:
+      - "${NATS_PORT:-4222}:4222"
+      - "${NATS_MONITOR_PORT:-8222}:8222"
+      - "${NATS_WS_PORT:-8080}:8080"

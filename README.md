@@ -1,0 +1,93 @@
+# Tchernobyl, tranche 4 — 26 avril 1986, 01:08
+
+Simulation pédagogique de la salle de commande, quinze minutes avant l'explosion.
+Le joueur peut **rejouer la séquence historique** (essai à 01:23:04, AZ-5 à 01:23:40, destruction
+quelques secondes plus tard) ou **éviter l'accident** (renfoncer les barres par petits paquets,
+remonter l'ORM au-dessus de 15, puis arrêter le réacteur).
+
+C'est une simulation : modèle à un seul nœud, ordres de grandeur plausibles, pas un code de sûreté.
+
+## Architecture
+
+```
+navigateur ──ws /nats──► frontend (nginx) ──► NATS ◄──► reactor-core (Python/numpy)
+                                                  ◄──► cps-suz      (Go)
+```
+
+| Composant | Rôle |
+|---|---|
+| `frontend/` | React + TS + Vite, Zustand, uPlot, carte SVG des 211 barres. nginx sert le build et relaie `/nats` vers le WebSocket NATS (même origine, aucune config côté navigateur). |
+| `services/reactor-core/` | Cinétique ponctuelle à 6 groupes, vide, Doppler, graphite, xénon/iode, effet de pointe des barres. Porte aussi **provisoirement** l'horloge, les 8 pompes et la turbine TG-8. |
+| `services/cps-suz/` | Les 211 barres (139 RR, 12 AR, 12 LAR, 24 USP, 24 AZ), servomoteurs à 0,4 m/s, régulateur automatique AR/LAR, AZ-5, calcul de l'ORM. |
+| NATS | Bus pub/sub + request/reply. |
+
+### Sujets NATS
+
+| Sujet | Émetteur | Contenu |
+|---|---|---|
+| `sim.clock` | reactor-core | `epoch`, `t`, `dt`, `time`, `speed`, `paused`, `running` — 10 Hz |
+| `plant.reactor-core.state` | reactor-core | puissance, période, réactivités ($), vide, températures, xénon, pression, `destroyed` |
+| `plant.mcp-loops.state` | reactor-core | 8 pompes (marche, vitesse, débit, alimentation) |
+| `plant.turbine.state` | reactor-core | vannes d'arrêt, vitesse |
+| `plant.cps-suz.state` | cps-suz | `z[211]` (m, 0 = retirée), `groups[211]`, `orm`, régulateur, `az5` |
+
+Commandes (request/reply, réponse `{"ok": true}` ou `{"ok": false, "error": "…"}`) :
+
+| Sujet | Exemples |
+|---|---|
+| `sim.clock.cmd` | `{"op":"pause"}`, `{"op":"resume"}`, `{"op":"speed","value":10}`, `{"op":"reset"}` |
+| `plant.cps-suz.cmd` | `{"op":"move_group","group":"RR","target":7,"count":10}`, `{"op":"move_rod","id":42,"target":3.5}`, `{"op":"stop"}`, `{"op":"regulator","mode":"AR","setpoint_mw":200}`, `{"op":"az5"}` |
+| `plant.cps-suz.layout` | (vide) → `[{id, group, x, y}]` |
+| `plant.mcp-loops.cmd` | `{"op":"stop_pump","pump":3}`, `{"op":"start_pump","pump":3}` |
+| `plant.turbine.cmd` | `{"op":"close_stop_valves"}` (lance l'essai) |
+
+Les types TypeScript de `frontend/src/types.ts` font office de contrat.
+`epoch` change à chaque relance : cps-suz se réinitialise, reactor-core ignore les positions d'une simulation précédente.
+
+## Lancer
+
+```bash
+docker compose up --build          # http://localhost:8088
+```
+
+Développement de l'interface (NATS exposé sur l'hôte, ports changeables si déjà pris) :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+cd frontend && npm install && npm run dev   # http://localhost:5173, /nats relayé vers localhost:8080
+```
+
+Kubernetes (Kustomize) :
+
+```bash
+docker build -t <registre>/reactor-core services/reactor-core   # idem cps-suz, frontend, puis push
+(cd deploy/k8s && kustomize edit set image tchernobyl/reactor-core=<registre>/reactor-core:<tag> ...)
+kubectl apply -k deploy/k8s                  # Ingress : tchernobyl.localhost, classe nginx
+```
+
+`reactor-core` et `cps-suz` gardent l'état en mémoire : une réplique, stratégie `Recreate`. Le frontend est sans état (2 répliques).
+
+## Tests
+
+```bash
+cd services/reactor-core && pip install -r requirements-dev.txt && python -m pytest
+cd services/cps-suz && go test ./...
+```
+
+Les tests de physique fixent les trois comportements de référence :
+état initial stable à 200 MW ; séquence historique → destruction 1 à 8 s après AZ-5 ;
+renfoncement lent puis AZ-5 → arrêt sans dommage.
+
+## Le modèle en bref
+
+- **État initial (01:08:00)** : 200 MWt, 8 pompes, ORM ≈ 14,8, xénon et graphite calculés à partir de l'historique de puissance des 26 h précédentes (palier à 50 %, chute à 30 MW à 00:28).
+- **Vide** : le débit très élevé laisse l'eau à 2,5 °C de l'ébullition ; un peu plus de puissance ou un peu moins de débit fait apparaître de la vapeur, coefficient de vide +4,5 $.
+- **Effet de pointe** : une barre qui part du haut chasse d'abord 1,25 m d'eau sous elle (déplaceur en graphite) avant que l'absorbant n'agisse. Le poids de cet effet augmente quand l'ORM est bas (flux tassé vers le bas). Avec l'ORM d'origine, enfoncer des dizaines de barres à la fois, comme AZ-5, rend le réacteur prompt-critique.
+- **Destruction** : puissance > 32 000 MW ou combustible > 2 800 K.
+
+Paramètres réglables en tête de `services/reactor-core/app/physics.py`.
+
+## Pas encore modélisé
+
+Services prévus par la cible mais absents ici : `drum-separators`, `feedwater`, `electrical`, `eccs-saor`, `protections`, `skala` (ORM avec retard), `alarms` (les annonciateurs sont pour l'instant calculés dans l'interface), `scenario`, historique en base (TimescaleDB/QuestDB), JetStream.
+Pour en ajouter un, il suffit qu'il reprenne son sujet `plant.<service>.*` : reactor-core cessera alors de publier l'état correspondant.

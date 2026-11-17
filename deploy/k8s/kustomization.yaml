@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tchernobyl
+labels:
+  - pairs: { app.kubernetes.io/part-of: tchernobyl }
+resources:
+  - namespace.yaml
+  - nats.yaml
+  - reactor-core.yaml
+  - cps-suz.yaml
+  - frontend.yaml
+  - ingress.yaml
+configMapGenerator:
+  - name: nats-config
+    files: [nats.conf]
+# Remplacez par votre registre : kustomize edit set image tchernobyl/frontend=ghcr.io/moi/frontend:1.0
+images:
+  - { name: tchernobyl/reactor-core, newTag: latest }
+  - { name: tchernobyl/cps-suz, newTag: latest }
+  - { name: tchernobyl/frontend, newTag: latest }

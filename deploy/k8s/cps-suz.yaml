@@ -1,0 +1,24 @@
+# Une seule réplique : positions des barres en mémoire.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cps-suz
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: cps-suz } }
+  template:
+    metadata: { labels: { app: cps-suz } }
+    spec:
+      securityContext: { runAsNonRoot: true }
+      containers:
+        - name: cps-suz
+          image: tchernobyl/cps-suz
+          env: [{ name: NATS_URL, value: "nats://nats:4222" }]
+          ports: [{ name: health, containerPort: 8082 }]
+          readinessProbe: { httpGet: { path: /readyz, port: health } }
+          livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+          resources:
+            requests: { cpu: 20m, memory: 16Mi }
+            limits: { memory: 64Mi }
