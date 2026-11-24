@@ -1,0 +1,22 @@
+# Point d'entrée du cluster : l'Ingress gateway d'Istio (namespace istio-system).
+# Le frontend relaie lui-même /nats vers NATS : une seule route suffit.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: tchernobyl
+spec:
+  selector: { istio: ingressgateway }
+  servers:
+    - port: { number: 80, name: http, protocol: HTTP }
+      hosts: ["*"]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: tchernobyl
+spec:
+  hosts: ["*"]
+  gateways: [tchernobyl]
+  http:
+    - route:
+        - destination: { host: frontend, port: { number: 80 } }

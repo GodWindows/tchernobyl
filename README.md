@@ -109,6 +109,22 @@ Le port client de NATS est déclaré `appProtocol: tcp`, car le serveur parle en
 deviner le protocole. Les services attendent que leur sidecar soit prêt avant de démarrer
 (`holdApplicationUntilProxyStarts`).
 
+### Accès par l'Ingress gateway
+
+Le trafic entre par l'Ingress gateway d'Istio : `deploy/k8s/gateway.yaml` (Gateway + VirtualService) route tout vers
+le frontend, WebSocket `/nats` compris.
+
+```bash
+./ingress-forward.sh   # http://localhost:31380
+```
+
+Tableaux de bord du mesh :
+
+```bash
+kubectl -n istio-system port-forward deployment/kiali 20001:20001     # http://localhost:20001
+kubectl -n istio-system port-forward deployment/grafana 3000:3000     # http://localhost:3000
+```
+
 `reactor-core` et `cps-suz` gardent l'état en mémoire : une réplique, stratégie `Recreate`. Le frontend est sans état (2 répliques).
 
 ## Tests

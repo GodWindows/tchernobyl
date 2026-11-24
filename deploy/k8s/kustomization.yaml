@@ -10,7 +10,7 @@ resources:
   - reactor-core.yaml
   - cps-suz.yaml
   - frontend.yaml
-  - ingress.yaml
+  - gateway.yaml
 # Les services ne démarrent qu'une fois leur sidecar Envoy prêt (sinon la connexion à NATS échoue).
 patches:
   - target: { kind: Deployment }
