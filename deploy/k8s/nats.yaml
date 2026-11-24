@@ -33,5 +33,6 @@ metadata:
 spec:
   selector: { app: nats }
   ports:
-    - { name: client, port: 4222, targetPort: client }
-    - { name: websocket, port: 8080, targetPort: websocket }
+    # NATS parle en premier : Istio ne peut pas deviner le protocole, on le déclare.
+    - { name: client, port: 4222, targetPort: client, appProtocol: tcp }
+    - { name: websocket, port: 8080, targetPort: websocket, appProtocol: http }

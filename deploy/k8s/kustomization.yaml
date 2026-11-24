@@ -11,6 +11,13 @@ resources:
   - cps-suz.yaml
   - frontend.yaml
   - ingress.yaml
+# Les services ne démarrent qu'une fois leur sidecar Envoy prêt (sinon la connexion à NATS échoue).
+patches:
+  - target: { kind: Deployment }
+    patch: |-
+      - op: add
+        path: /spec/template/metadata/annotations
+        value: { proxy.istio.io/config: '{ "holdApplicationUntilProxyStarts": true }' }
 configMapGenerator:
   - name: nats-config
     files: [nats.conf]

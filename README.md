@@ -85,6 +85,30 @@ kubectl -n tchernobyl port-forward service/frontend 8088:80   # http://localhost
 
 Aucun Secret : le bus NATS n'a pas d'authentification et l'application ne manipule aucune donnée sensible.
 
+## Service mesh (Istio)
+
+[Installer Istio](https://istio.io/latest/docs/setup/getting-started/) dans le cluster, avec ses addons (Kiali, Prometheus, Grafana, Jaeger) :
+
+```bash
+istioctl install --set profile=demo -y
+for a in prometheus kiali grafana jaeger; do
+  kubectl apply -f https://raw.githubusercontent.com/istio/istio/release-1.32/samples/addons/$a.yaml
+done
+```
+
+Le namespace `tchernobyl` porte le label `istio-injection=enabled` : redéployer suffit pour qu'un proxy Envoy
+s'ajoute à chaque pod (`READY 2/2`).
+
+```bash
+kubectl apply -k deploy/k8s
+kubectl -n tchernobyl rollout restart deploy   # si l'application tournait déjà sans sidecar
+kubectl -n tchernobyl get pods
+```
+
+Le port client de NATS est déclaré `appProtocol: tcp`, car le serveur parle en premier et Istio ne peut pas
+deviner le protocole. Les services attendent que leur sidecar soit prêt avant de démarrer
+(`holdApplicationUntilProxyStarts`).
+
 `reactor-core` et `cps-suz` gardent l'état en mémoire : une réplique, stratégie `Recreate`. Le frontend est sans état (2 répliques).
 
 ## Tests
