@@ -14,7 +14,7 @@ spec:
       containers:
         - name: cps-suz
           image: tchernobyl/cps-suz
-          env: [{ name: NATS_URL, value: "nats://nats:4222" }]
+          envFrom: [{ configMapRef: { name: tchernobyl-config } }]
           ports: [{ name: health, containerPort: 8082 }]
           readinessProbe: { httpGet: { path: /readyz, port: health } }
           livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10 }

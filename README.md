@@ -57,13 +57,33 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 cd frontend && npm install && npm run dev   # http://localhost:5173, /nats relayé vers localhost:8080
 ```
 
-Kubernetes (Kustomize) :
+## Kubernetes (Minikube)
+
+Prérequis : [Docker](https://www.docker.com/get-started/), [Minikube](https://minikube.sigs.k8s.io/docs/start/), `kubectl`.
+
+Les images sont publiées sur Docker Hub (amd64 et arm64) :
+[`godwindows/tchernobyl-reactor-core`](https://hub.docker.com/r/godwindows/tchernobyl-reactor-core),
+[`godwindows/tchernobyl-cps-suz`](https://hub.docker.com/r/godwindows/tchernobyl-cps-suz),
+[`godwindows/tchernobyl-frontend`](https://hub.docker.com/r/godwindows/tchernobyl-frontend).
+Pour les reconstruire (facultatif) :
 
 ```bash
-docker build -t <registre>/reactor-core services/reactor-core   # idem cps-suz, frontend, puis push
-(cd deploy/k8s && kustomize edit set image tchernobyl/reactor-core=<registre>/reactor-core:<tag> ...)
-kubectl apply -k deploy/k8s                  # Ingress : tchernobyl.localhost, classe nginx
+for s in reactor-core cps-suz; do
+  docker buildx build --platform linux/amd64,linux/arm64 -t godwindows/tchernobyl-$s:1 --push services/$s
+done
+docker buildx build --platform linux/amd64,linux/arm64 -t godwindows/tchernobyl-frontend:1 --push frontend
 ```
+
+Démarrer le cluster puis déployer (namespace `tchernobyl`, adresses du bus dans la ConfigMap `tchernobyl-config`) :
+
+```bash
+minikube start --cpus=4 --memory=5000 --driver=docker
+kubectl apply -k deploy/k8s
+kubectl -n tchernobyl get pods
+kubectl -n tchernobyl port-forward service/frontend 8088:80   # http://localhost:8088
+```
+
+Aucun Secret : le bus NATS n'a pas d'authentification et l'application ne manipule aucune donnée sensible.
 
 `reactor-core` et `cps-suz` gardent l'état en mémoire : une réplique, stratégie `Recreate`. Le frontend est sans état (2 répliques).
 

@@ -14,7 +14,7 @@ spec:
       containers:
         - name: reactor-core
           image: tchernobyl/reactor-core
-          env: [{ name: NATS_URL, value: "nats://nats:4222" }]
+          envFrom: [{ configMapRef: { name: tchernobyl-config } }]
           ports: [{ name: health, containerPort: 8081 }]
           readinessProbe: { httpGet: { path: /readyz, port: health } }
           livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10 }

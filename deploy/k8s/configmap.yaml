@@ -1,0 +1,8 @@
+# Adresses du bus, partagées par tous les services (envFrom).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tchernobyl-config
+data:
+  NATS_URL: "nats://nats:4222"
+  NATS_WS_UPSTREAM: "nats:8080"

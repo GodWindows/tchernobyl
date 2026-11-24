@@ -5,6 +5,7 @@ labels:
   - pairs: { app.kubernetes.io/part-of: tchernobyl }
 resources:
   - namespace.yaml
+  - configmap.yaml
   - nats.yaml
   - reactor-core.yaml
   - cps-suz.yaml
@@ -13,8 +14,8 @@ resources:
 configMapGenerator:
   - name: nats-config
     files: [nats.conf]
-# Remplacez par votre registre : kustomize edit set image tchernobyl/frontend=ghcr.io/moi/frontend:1.0
+# Images publiées sur Docker Hub (multi-arch amd64/arm64).
 images:
-  - { name: tchernobyl/reactor-core, newTag: latest }
-  - { name: tchernobyl/cps-suz, newTag: latest }
-  - { name: tchernobyl/frontend, newTag: latest }
+  - { name: tchernobyl/reactor-core, newName: godwindows/tchernobyl-reactor-core, newTag: "1" }
+  - { name: tchernobyl/cps-suz, newName: godwindows/tchernobyl-cps-suz, newTag: "1" }
+  - { name: tchernobyl/frontend, newName: godwindows/tchernobyl-frontend, newTag: "1" }

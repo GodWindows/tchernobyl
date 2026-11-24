@@ -11,7 +11,7 @@ spec:
       containers:
         - name: frontend
           image: tchernobyl/frontend
-          env: [{ name: NATS_WS_UPSTREAM, value: "nats:8080" }]
+          envFrom: [{ configMapRef: { name: tchernobyl-config } }]
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: http } }
           livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
