@@ -1,0 +1,219 @@
+# CI de la tranche 4.
+#
+#   test          (PR et main)  politique d'épinglage, tests Python/Go, build de l'interface
+#   publish       (main)        build + push sur GHCR, SBOM SPDX de image@digest
+#   supply-chain  (main)        signature Cosign sans clé, attestations (provenance, SBOM),
+#                               vérification de ces preuves, puis Trivy sur le même digest
+#
+# Le digest sort de Buildx et circule jusqu'au bout : aucune étape ne relit un tag.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Politique de chaîne logicielle
+        run: python3 scripts/supply_chain_policy.py
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Tests Python
+        run: |
+          pip install -r services/reactor-core/requirements-dev.txt -r services/alarms/requirements-dev.txt
+          (cd services/reactor-core && python -m pytest -q)
+          (cd services/alarms && python -m pytest -q)
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/cps-suz/go.mod
+          cache-dependency-path: services/*/go.sum
+      - name: Tests Go
+        run: |
+          (cd services/cps-suz && go vet ./... && go test ./...)
+          (cd services/skala && go vet ./... && go test ./...)
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build de l'interface
+        working-directory: frontend
+        run: npm ci && npm run build
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push sur GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: reactor-core, context: services/reactor-core }
+          - { image: alarms, context: services/alarms }
+          - { image: cps-suz, context: services/cps-suz }
+          - { image: skala, context: services/skala }
+          - { image: frontend, context: frontend }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tchernobyl-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.name.outputs.image }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # Provenance et SBOM sont produits plus loin par actions/attest, sur ce digest :
+          # pas d'attestations Buildx, le digest désigne directement le manifeste de l'image.
+          provenance: false
+          sbom: false
+
+      - name: SBOM SPDX de image@digest
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          format: spdx-json
+          output-file: ${{ matrix.image }}.spdx.json
+          upload-artifact: false
+
+      - name: Référence publiée
+        env:
+          REF: ${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}
+        run: |
+          echo "$REF" > image.txt
+          echo "### ${{ matrix.image }}: \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.image }}
+          path: |
+            ${{ matrix.image }}.spdx.json
+            image.txt
+          retention-days: 7
+
+  supply-chain:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # signatures et attestations poussées à côté de l'image
+      id-token: write # jeton OIDC : identité du workflow pour Cosign et Sigstore
+      attestations: write # magasin d'attestations GitHub
+      security-events: write # rapport Trivy dans Code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [reactor-core, alarms, cps-suz, skala, frontend]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-${{ matrix.image }}
+
+      - id: ref
+        run: |
+          ref=$(cat image.txt)
+          {
+            echo "ref=$ref"
+            echo "name=${ref%@*}"
+            echo "digest=${ref#*@}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Signature Cosign sans clé
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+        run: cosign sign --yes "$REF"
+
+      - name: Attestation de provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.ref.outputs.name }}
+          subject-digest: ${{ steps.ref.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attestation du SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.ref.outputs.name }}
+          subject-digest: ${{ steps.ref.outputs.digest }}
+          sbom-path: ${{ matrix.image }}.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Vérification de la signature
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          IDENTITY: ${{ github.server_url }}/${{ github.workflow_ref }}
+        run: |
+          cosign verify \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$REF"
+
+      - name: Vérification des attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          gh attestation verify "oci://$REF" --repo "$GITHUB_REPOSITORY" \
+            --predicate-type https://slsa.dev/provenance/v1
+          gh attestation verify "oci://$REF" --repo "$GITHUB_REPOSITORY" \
+            --predicate-type https://spdx.dev/Document/v2.3
+
+      - name: Trivy sur le digest vérifié
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          scan-type: image
+          image-ref: ${{ steps.ref.outputs.ref }}
+          format: sarif
+          output: trivy-${{ matrix.image }}.sarif
+          exit-code: "0" # rapport, pas barrière : les vulnérabilités se lisent dans Code scanning
+
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-${{ matrix.image }}.sarif
+          category: trivy-${{ matrix.image }}

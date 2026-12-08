@@ -1,0 +1,17 @@
+# Les références épinglées (SHA d'action, digest d'image) ne bougent plus seules :
+# Dependabot propose leurs mises à jour dans des pull requests ordinaires, soumises à la CI
+# et à la revue des dépendances comme n'importe quelle autre modification.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+
+  - package-ecosystem: docker
+    directories:
+      - /frontend
+      - /services/reactor-core
+      - /services/alarms
+      - /services/cps-suz
+      - /services/skala
+    schedule: { interval: weekly }

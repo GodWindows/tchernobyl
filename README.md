@@ -177,6 +177,19 @@ Les tests de physique fixent les trois comportements de référence :
 état initial stable à 200 MW ; séquence historique → destruction 1 à 8 s après AZ-5 ;
 renfoncement lent puis AZ-5 → arrêt sans dommage.
 
+## CI et chaîne logicielle
+
+`.github/workflows/ci.yml` : tests sur chaque PR, puis sur `main` publication sur GHCR (`ghcr.io/godwindows/tchernobyl-*`),
+SBOM SPDX, signature Cosign sans clé, attestations de provenance et de SBOM, vérification de ces preuves, et Trivy
+sur le même `image@digest`. Une revue des dépendances (`dependency-review.yml`, seuil `high`) s'exécute sur les PR.
+Actions et images de base sont épinglées par SHA et digest, et Dependabot les tient à jour.
+
+```bash
+python3 scripts/supply_chain_policy.py   # échoue sur une action sans SHA complet ou un FROM sans digest
+```
+
+Détails, modèle de risques et lecture des preuves : [`docs/supply-chain.md`](docs/supply-chain.md).
+
 ## Le modèle en bref
 
 - **État initial (01:08:00)** : 200 MWt, 8 pompes, ORM ≈ 14,8, xénon et graphite calculés à partir de l'historique de puissance des 26 h précédentes (palier à 50 %, chute à 30 MW à 00:28).
