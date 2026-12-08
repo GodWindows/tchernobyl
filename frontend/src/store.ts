@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Clock, CoreState, LoopsState, RodLayout, RodsState, TurbineState } from "./types";
+import type { AlarmsState, Clock, CoreState, LoopsState, PlantEvent, RodLayout, RodsState, TurbineState } from "./types";
 
 const MAX_POINTS = 12_000;
 export const START_SECONDS = 1 * 3600 + 8 * 60; // 01:08:00
@@ -15,7 +15,7 @@ export interface JournalEntry {
   id: number;
   time: string;
   text: string;
-  level: "info" | "ok" | "danger";
+  level: PlantEvent["level"];
 }
 
 interface PlantStore {
@@ -25,17 +25,24 @@ interface PlantStore {
   rods?: RodsState;
   loops?: LoopsState;
   turbine?: TurbineState;
+  alarms?: AlarmsState;
   layout?: RodLayout[];
   history: History;
   journal: JournalEntry[];
   setConnected(c: boolean): void;
-  setLayout(l: RodLayout[]): void;
   onClock(c: Clock): void;
   onCore(c: CoreState): void;
   onRods(r: RodsState): void;
   onLoops(l: LoopsState): void;
   onTurbine(t: TurbineState): void;
-  log(text: string, level?: JournalEntry["level"]): void;
+  onAlarms(a: AlarmsState): void;
+  onEvent(subject: string, e: PlantEvent): void;
+}
+
+function simTime(t: number): string {
+  const s = Math.floor(START_SECONDS + t);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
 }
 
 const emptyHistory = (): History => ({ t: [], power: [], orm: [], rho: [] });
@@ -46,18 +53,15 @@ export const usePlant = create<PlantStore>((set, get) => ({
   history: emptyHistory(),
   journal: [],
   setConnected: (connected) => set({ connected }),
-  setLayout: (layout) => set({ layout }),
   onClock: (clock) => {
     const prev = get().clock;
     if (prev && prev.epoch !== clock.epoch) {
       set({ history: emptyHistory(), core: undefined });
-      get().log("Simulation relancée à 01:08:00");
     }
     set({ clock });
   },
   onCore: (core) => {
-    const { history: h, rods, core: prev } = get();
-    if (core.destroyed && !prev?.destroyed) get().log("Destruction du cœur", "danger");
+    const { history: h, rods } = get();
     const last = h.t.length ? h.t[h.t.length - 1] : -Infinity;
     const t = START_SECONDS + core.t;
     if (t > last && rods) {
@@ -76,8 +80,9 @@ export const usePlant = create<PlantStore>((set, get) => ({
   onRods: (rods) => set({ rods }),
   onLoops: (loops) => set({ loops }),
   onTurbine: (turbine) => set({ turbine }),
-  log: (text, level = "info") =>
-    set((s) => ({
-      journal: [{ id: nextId++, time: s.clock?.time.slice(0, 8) ?? "--:--:--", text, level }, ...s.journal].slice(0, 200),
-    })),
+  onAlarms: (alarms) => set({ alarms }),
+  onEvent: (subject, e) => {
+    if (subject === "evt.cps-suz.layout") return set({ layout: e.rods });
+    set((s) => ({ journal: [{ id: nextId++, time: simTime(e.t), text: e.text, level: e.level }, ...s.journal].slice(0, 200) }));
+  },
 }));

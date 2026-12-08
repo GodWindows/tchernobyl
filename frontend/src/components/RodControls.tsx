@@ -34,13 +34,11 @@ export function RodControls({ selection, onSelect }: { selection: Selection; onS
   const name = selection.kind === "group" ? GROUPS.find((g) => g.id === selection.group)!.label.toLowerCase() : `barre ${selection.id}`;
 
   const move = () => {
-    const who = selection.kind === "group" ? `${count ? `${count} barres` : "Groupe"} ${selection.group}` : `Barre ${selection.id}`;
-    const label = `${who} vers ${num(target, 1)} m`;
     const cmd =
       selection.kind === "group"
         ? { op: "move_group", group: selection.group, target, count }
         : { op: "move_rod", id: selection.id, target };
-    send("plant.cps-suz.cmd", cmd, label);
+    send("plant.cps-suz.cmd", cmd);
   };
 
   return (
@@ -104,7 +102,7 @@ export function RodControls({ selection, onSelect }: { selection: Selection; onS
         <button className="btn btn-sunken" onClick={move} disabled={locked}>
           Déplacer
         </button>
-        <button className="btn btn-sunken" onClick={() => send("plant.cps-suz.cmd", { op: "stop" }, "Arrêt des barres")} disabled={locked}>
+        <button className="btn btn-sunken" onClick={() => send("plant.cps-suz.cmd", { op: "stop" })} disabled={locked}>
           Arrêter les barres
         </button>
       </div>
@@ -121,7 +119,7 @@ export function RodControls({ selection, onSelect }: { selection: Selection; onS
             className={rods?.regulator.mode === m.id ? "active" : ""}
             aria-pressed={rods?.regulator.mode === m.id}
             disabled={locked}
-            onClick={() => send("plant.cps-suz.cmd", { op: "regulator", mode: m.id }, `Régulateur : ${m.label}`)}
+            onClick={() => send("plant.cps-suz.cmd", { op: "regulator", mode: m.id })}
           >
             {m.label}
           </button>
@@ -136,11 +134,7 @@ export function RodControls({ selection, onSelect }: { selection: Selection; onS
           className="btn btn-sunken"
           disabled={locked || !rods || rods.regulator.mode === "off"}
           onClick={() =>
-            send(
-              "plant.cps-suz.cmd",
-              { op: "regulator", mode: rods!.regulator.mode, setpoint_mw: Number(setpoint) },
-              `Consigne ${setpoint} MW`,
-            )
+            send("plant.cps-suz.cmd", { op: "regulator", mode: rods!.regulator.mode, setpoint_mw: Number(setpoint) })
           }
         >
           Appliquer

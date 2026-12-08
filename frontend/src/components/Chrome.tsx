@@ -21,7 +21,7 @@ export function AppBar() {
             key={v}
             className={clock?.speed === v ? "active" : ""}
             aria-pressed={clock?.speed === v}
-            onClick={() => send("sim.clock.cmd", { op: "speed", value: v }, `Vitesse ×${v}`)}
+            onClick={() => send("sim.clock.cmd", { op: "speed", value: v })}
           >
             ×{v}
           </button>
@@ -53,14 +53,14 @@ export function Dock() {
         <button
           className="icon-btn"
           aria-label={paused ? "Reprendre la simulation" : "Mettre en pause"}
-          onClick={() => send("sim.clock.cmd", { op: paused ? "resume" : "pause" }, paused ? "Reprise" : "Pause")}
+          onClick={() => send("sim.clock.cmd", { op: paused ? "resume" : "pause" })}
         >
           {paused ? <PlayIcon /> : <PauseIcon />}
         </button>
         <button
           className="btn btn-primary btn-az5"
           disabled={!rods || rods.az5 || destroyed}
-          onClick={() => send("plant.cps-suz.cmd", { op: "az5" }, "AZ-5 appuyé")}
+          onClick={() => send("plant.cps-suz.cmd", { op: "az5" })}
         >
           <span className="az5-dot" aria-hidden />
           Appuyer sur AZ-5
@@ -80,7 +80,7 @@ export function Dock() {
             className="btn btn-danger"
             onClick={() => {
               dialog.current?.close();
-              send("sim.clock.cmd", { op: "reset" }, "Relance demandée");
+              send("sim.clock.cmd", { op: "reset" });
             }}
           >
             Recommencer

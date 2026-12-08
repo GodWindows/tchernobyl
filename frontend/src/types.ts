@@ -71,7 +71,23 @@ export interface TurbineState {
   speed_rpm: number;
 }
 
-export interface Reply {
-  ok: boolean;
-  error?: string;
+export interface Alarm {
+  id: string;
+  level: "danger" | "warn";
+  text: string;
+}
+
+export interface AlarmsState {
+  epoch: number;
+  t: number;
+  active: Alarm[];
+}
+
+/** Événement du flux PLANT_EVENTS (sujets evt.<service>.<fait>). */
+export interface PlantEvent {
+  epoch: number;
+  t: number;
+  level: "info" | "ok" | "warn" | "danger";
+  text: string;
+  rods?: RodLayout[]; // evt.cps-suz.layout seulement
 }

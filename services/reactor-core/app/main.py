@@ -7,8 +7,10 @@ pour l'interface.
 
 Sujets
   publie   sim.clock, plant.reactor-core.state, plant.mcp-loops.state, plant.turbine.state
-  écoute   plant.cps-suz.state (positions des barres)
-  répond   sim.clock.cmd, plant.mcp-loops.cmd, plant.turbine.cmd
+  émet     evt.sim.*, evt.mcp-loops.*, evt.turbine.*, evt.reactor-core.destroyed
+  écoute   plant.cps-suz.state (positions des barres),
+           sim.clock.cmd, plant.mcp-loops.cmd, plant.turbine.cmd (commandes, sans réponse :
+           le résultat est un événement, accepté ou evt.<service>.command_rejected)
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from threading import Thread
 
 import nats
 import numpy as np
+from nats.js.api import StorageType, StreamConfig
 
 from .physics import BETA, N_PUMPS, PUMP_FLOW, RUNDOWN_PUMPS, Plant, Rods, T_COOLANT
 
@@ -104,20 +107,30 @@ class Sim:
         }
 
 
-def ok(**extra) -> bytes:
-    return json.dumps({"ok": True, **extra}).encode()
+# Flux JetStream des événements (déclaré à l'identique par chaque service, idempotent).
+EVENTS_STREAM = StreamConfig(
+    name="PLANT_EVENTS", subjects=["evt.>"], storage=StorageType.MEMORY, max_msgs_per_subject=200
+)
 
 
-def err(message: str) -> bytes:
-    return json.dumps({"ok": False, "error": message}).encode()
+async def ensure_stream(nc) -> None:
+    try:
+        await nc.jetstream().add_stream(EVENTS_STREAM)
+    except Exception as e:  # les événements circulent quand même, sans historique
+        log.warning("flux %s indisponible : %s", EVENTS_STREAM.name, e)
 
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     sim = Sim()
-    nc = await nats.connect(NATS_URL, name="reactor-core", max_reconnect_attempts=-1)
+    # Le flux est en mémoire : NATS redémarré, il faut le redéclarer.
+    async def reconnected():
+        asyncio.create_task(ensure_stream(nc))
+
+    nc = await nats.connect(NATS_URL, name="reactor-core", max_reconnect_attempts=-1, reconnected_cb=reconnected)
     start_health(lambda: nc.is_connected)
     log.info("connecté à %s", NATS_URL)
+    await ensure_stream(nc)
 
     async def on_rods(msg):
         data = json.loads(msg.data)
@@ -127,44 +140,58 @@ async def main() -> None:
         tip = np.asarray([g != "USP" for g in data["groups"]])
         sim.rods = Rods(z, tip, float(data["orm"]))
 
+    async def emit(subject: str, level: str, text: str) -> None:
+        event = {"epoch": sim.epoch, "t": round(sim.plant.t, 3), "level": level, "text": text}
+        await nc.publish(subject, json.dumps(event).encode())
+
+    async def reject(service: str, cmd: dict, error: str) -> None:
+        log.info("%s.cmd %s refusée : %s", service, cmd, error)
+        await emit(f"evt.{service}.command_rejected", "danger", f"Commande refusée ({cmd.get('op')}) : {error}")
+
     async def on_clock_cmd(msg):
         cmd = json.loads(msg.data)
         op = cmd.get("op")
         if op == "pause":
             sim.paused = True
+            await emit("evt.sim.paused", "info", "Pause")
         elif op == "resume":
             sim.paused = False
+            await emit("evt.sim.resumed", "info", "Reprise")
         elif op == "speed":
             if cmd.get("value") not in SPEEDS:
-                return await msg.respond(err(f"vitesse attendue parmi {SPEEDS}"))
+                return await reject("sim", cmd, f"vitesse attendue parmi {SPEEDS}")
             sim.speed = cmd["value"]
+            await emit("evt.sim.speed_changed", "info", f"Vitesse ×{sim.speed}")
         elif op == "reset":
             sim.reset()
+            await emit("evt.sim.reset", "info", "Simulation relancée à 01:08:00")
         else:
-            return await msg.respond(err(f"opération inconnue : {op}"))
+            return await reject("sim", cmd, f"opération inconnue : {op}")
         log.info("sim.clock.cmd %s", cmd)
-        await msg.respond(ok())
 
     async def on_loops_cmd(msg):
         cmd = json.loads(msg.data)
         op, pump = cmd.get("op"), cmd.get("pump")
         if op not in ("start_pump", "stop_pump") or pump not in range(1, N_PUMPS + 1):
-            return await msg.respond(err("attendu : op start_pump|stop_pump, pump 1..8"))
+            return await reject("mcp-loops", cmd, "attendu : op start_pump|stop_pump, pump 1..8")
         if sim.plant.destroyed:
-            return await msg.respond(err("tranche détruite"))
+            return await reject("mcp-loops", cmd, "tranche détruite")
         sim.plant.set_pump(pump - 1, op == "start_pump")
         log.info("plant.mcp-loops.cmd %s", cmd)
-        await msg.respond(ok())
+        if op == "start_pump":
+            await emit("evt.mcp-loops.pump_started", "ok", f"Démarrage pompe {pump}")
+        else:
+            await emit("evt.mcp-loops.pump_stopped", "ok", f"Arrêt pompe {pump}")
 
     async def on_turbine_cmd(msg):
         cmd = json.loads(msg.data)
         if cmd.get("op") != "close_stop_valves":
-            return await msg.respond(err("attendu : op close_stop_valves"))
+            return await reject("turbine", cmd, "attendu : op close_stop_valves")
         if not sim.plant.turbine_valves_open:
-            return await msg.respond(err("vannes d'arrêt déjà fermées"))
+            return await reject("turbine", cmd, "vannes d'arrêt déjà fermées")
         sim.plant.close_turbine_valves()
         log.info("plant.turbine.cmd %s", cmd)
-        await msg.respond(ok())
+        await emit("evt.turbine.stop_valves_closed", "ok", "Vannes d'arrêt du TG-8 fermées, essai lancé")
 
     await nc.subscribe("plant.cps-suz.state", cb=on_rods)
     await nc.subscribe("sim.clock.cmd", cb=on_clock_cmd)
@@ -185,6 +212,7 @@ async def main() -> None:
             sim.plant.step(dt, sim.rods)
             if sim.plant.destroyed and not was_destroyed:
                 log.warning("destruction du cœur à t=%.1f s", sim.plant.t)
+                await emit("evt.reactor-core.destroyed", "danger", "Destruction du cœur")
         clock = sim.clock_msg(dt)
         await nc.publish("sim.clock", json.dumps(clock).encode())
         if sim.plant.rho:

@@ -1,8 +1,7 @@
-import { alarms } from "../alarms";
 import { send } from "../bus";
 import { num, signed } from "../format";
 import { START_SECONDS, usePlant } from "../store";
-import type { CoreState } from "../types";
+import type { Alarm, CoreState } from "../types";
 
 export function Hero() {
   const core = usePlant((s) => s.core);
@@ -52,8 +51,10 @@ export function KeyFigures() {
   );
 }
 
+const NO_ALARM: Alarm[] = [];
+
 export function Alarms() {
-  const list = usePlant((s) => alarms(s.core, s.rods, s.loops, s.turbine));
+  const list = usePlant((s) => s.alarms?.active ?? NO_ALARM);
   return (
     <section className="card">
       <h2 className="card-title">Alarmes</h2>
@@ -62,7 +63,7 @@ export function Alarms() {
       ) : (
         <ul className="list" aria-live="polite">
           {list.map((a) => (
-            <li key={a.text}>
+            <li key={a.id}>
               <span className={`dot ${a.level}`} aria-hidden />
               {a.text}
             </li>
@@ -178,7 +179,7 @@ export function Pumps() {
               className={`btn btn-sunken btn-small ${p.on ? "text-danger" : ""}`}
               disabled={destroyed}
               onClick={() =>
-                send("plant.mcp-loops.cmd", { op: p.on ? "stop_pump" : "start_pump", pump: p.id }, `${p.on ? "Arrêt" : "Démarrage"} pompe ${p.id}`)
+                send("plant.mcp-loops.cmd", { op: p.on ? "stop_pump" : "start_pump", pump: p.id })
               }
             >
               {p.on ? "Arrêter" : "Démarrer"}
@@ -215,7 +216,7 @@ export function Turbine() {
       <button
         className="btn btn-sunken btn-block"
         disabled={!turbine?.stop_valves_open || destroyed}
-        onClick={() => send("plant.turbine.cmd", { op: "close_stop_valves" }, "Vannes d'arrêt du TG-8 fermées, essai lancé")}
+        onClick={() => send("plant.turbine.cmd", { op: "close_stop_valves" })}
       >
         Lancer l'essai
       </button>
@@ -257,7 +258,7 @@ export function Journal() {
     <section className="card">
       <h2 className="card-title">Journal de quart</h2>
       {journal.length === 0 ? (
-        <p className="empty">Vos commandes apparaîtront ici.</p>
+        <p className="empty">Les événements de la tranche apparaîtront ici.</p>
       ) : (
         <ul className="list journal">
           {journal.map((e) => (

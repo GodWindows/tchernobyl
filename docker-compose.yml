@@ -19,6 +19,18 @@ services:
     depends_on: { nats: { condition: service_healthy } }
     restart: unless-stopped
 
+  alarms:
+    build: ./services/alarms
+    environment: { NATS_URL: "nats://nats:4222" }
+    depends_on: { nats: { condition: service_healthy } }
+    restart: unless-stopped
+
+  skala:
+    build: ./services/skala
+    environment: { NATS_URL: "nats://nats:4222" }
+    depends_on: { nats: { condition: service_healthy } }
+    restart: unless-stopped
+
   frontend:
     build: ./frontend
     environment: { NATS_WS_UPSTREAM: "nats:8080" }

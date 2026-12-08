@@ -1,0 +1,24 @@
+# Une seule réplique : il mémorise les alarmes actives pour n'émettre que les changements.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alarms
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: alarms } }
+  template:
+    metadata: { labels: { app: alarms } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534 }
+      containers:
+        - name: alarms
+          image: tchernobyl/alarms
+          envFrom: [{ configMapRef: { name: tchernobyl-config } }]
+          ports: [{ name: health, containerPort: 8083 }]
+          readinessProbe: { httpGet: { path: /readyz, port: health } }
+          livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { memory: 128Mi }

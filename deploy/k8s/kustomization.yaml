@@ -9,6 +9,8 @@ resources:
   - nats.yaml
   - reactor-core.yaml
   - cps-suz.yaml
+  - alarms.yaml
+  - skala.yaml
   - frontend.yaml
   - gateway.yaml
 # Les services ne démarrent qu'une fois leur sidecar Envoy prêt (sinon la connexion à NATS échoue).
@@ -23,6 +25,8 @@ configMapGenerator:
     files: [nats.conf]
 # Images publiées sur Docker Hub (multi-arch amd64/arm64).
 images:
-  - { name: tchernobyl/reactor-core, newName: godwindows/tchernobyl-reactor-core, newTag: "1" }
-  - { name: tchernobyl/cps-suz, newName: godwindows/tchernobyl-cps-suz, newTag: "1" }
-  - { name: tchernobyl/frontend, newName: godwindows/tchernobyl-frontend, newTag: "1" }
+  - { name: tchernobyl/reactor-core, newName: godwindows/tchernobyl-reactor-core, newTag: "2" }
+  - { name: tchernobyl/cps-suz, newName: godwindows/tchernobyl-cps-suz, newTag: "2" }
+  - { name: tchernobyl/alarms, newName: godwindows/tchernobyl-alarms, newTag: "2" }
+  - { name: tchernobyl/skala, newName: godwindows/tchernobyl-skala, newTag: "2" }
+  - { name: tchernobyl/frontend, newName: godwindows/tchernobyl-frontend, newTag: "2" }

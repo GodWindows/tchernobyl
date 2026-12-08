@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@nats-io/jetstream": "^3.5.0",
     "@nats-io/nats-core": "^3.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

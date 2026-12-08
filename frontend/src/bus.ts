@@ -1,6 +1,7 @@
 import { wsconnect, type NatsConnection } from "@nats-io/nats-core";
+import { jetstream } from "@nats-io/jetstream";
 import { usePlant } from "./store";
-import type { Reply, RodLayout } from "./types";
+import type { PlantEvent } from "./types";
 
 let nc: NatsConnection | undefined;
 
@@ -27,6 +28,7 @@ export async function connectBus(): Promise<void> {
     "plant.cps-suz.state": store.onRods,
     "plant.mcp-loops.state": store.onLoops,
     "plant.turbine.state": store.onTurbine,
+    "plant.alarms.state": store.onAlarms,
   };
   for (const [subject, handler] of Object.entries(routes)) {
     const sub = nc.subscribe(subject);
@@ -35,31 +37,30 @@ export async function connectBus(): Promise<void> {
     })();
   }
 
-  await loadLayout();
+  await replayEvents();
 }
 
-async function loadLayout(): Promise<void> {
+/**
+ * Lit le flux JetStream des événements depuis le début puis le suit en direct :
+ * journal de quart (partagé par tous les postes) et disposition des barres.
+ */
+async function replayEvents(): Promise<void> {
+  const js = jetstream(nc!);
   for (;;) {
     try {
-      const m = await nc!.request("plant.cps-suz.layout", "", { timeout: 2000 });
-      usePlant.getState().setLayout(m.json<RodLayout[]>());
+      const consumer = await js.consumers.get("PLANT_EVENTS"); // consommateur ordonné, tout l'historique
+      const messages = await consumer.consume();
+      (async () => {
+        for await (const m of messages) usePlant.getState().onEvent(m.subject, m.json<PlantEvent>());
+      })();
       return;
     } catch {
-      await new Promise((r) => setTimeout(r, 2000)); // cps-suz pas encore prêt
+      await new Promise((r) => setTimeout(r, 2000)); // flux pas encore déclaré
     }
   }
 }
 
-/** Envoie une commande (request/reply), l'inscrit au journal, renvoie la réponse. */
-export async function send(subject: string, cmd: object, label: string): Promise<Reply> {
-  const { log } = usePlant.getState();
-  let reply: Reply;
-  try {
-    const m = await nc!.request(subject, JSON.stringify(cmd), { timeout: 2000 });
-    reply = m.json<Reply>();
-  } catch {
-    reply = { ok: false, error: "le service ne répond pas" };
-  }
-  log(reply.ok ? label : `${label} — refusé : ${reply.error}`, reply.ok ? "ok" : "danger");
-  return reply;
+/** Publie une commande, sans attendre de réponse : le résultat arrive comme événement. */
+export function send(subject: string, cmd: object): void {
+  nc?.publish(subject, JSON.stringify(cmd));
 }

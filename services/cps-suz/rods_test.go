@@ -97,3 +97,13 @@ func TestMoveGroupByBatches(t *testing.T) {
 		t.Errorf("%d barres RR envoyées en bas, attendu 20", n)
 	}
 }
+
+func TestDescribeNamesTheEvent(t *testing.T) {
+	subject, level, text := Describe(Command{Op: "move_group", Group: "RR", Target: 7, Count: 10})
+	if subject != "evt.cps-suz.group_moved" || level != "ok" || text != "10 barres RR vers 7,0 m" {
+		t.Fatalf("move_group : %s %s %q", subject, level, text)
+	}
+	if subject, level, _ = Describe(Command{Op: "az5"}); subject != "evt.cps-suz.az5_engaged" || level != "danger" {
+		t.Fatalf("az5 : %s %s", subject, level)
+	}
+}

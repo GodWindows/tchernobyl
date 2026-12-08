@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // Système de contrôle et de protection (СУЗ) : 211 barres.
@@ -146,6 +147,32 @@ func (b *Bank) Step(dt float64) {
 	for i := range b.Z {
 		b.Z[i] += clamp(b.Target[i]-b.Z[i], -DriveSpeed*dt, DriveSpeed*dt)
 	}
+}
+
+// Describe donne l'événement émis pour une commande acceptée : sujet, niveau, texte du journal.
+func Describe(c Command) (subject, level, text string) {
+	m := func(v float64) string { return strings.Replace(fmt.Sprintf("%.1f m", v), ".", ",", 1) }
+	switch c.Op {
+	case "move_group":
+		who := "Groupe " + c.Group
+		if c.Count > 0 {
+			who = fmt.Sprintf("%d barres %s", c.Count, c.Group)
+		}
+		return "evt.cps-suz.group_moved", "ok", who + " vers " + m(c.Target)
+	case "move_rod":
+		return "evt.cps-suz.rod_moved", "ok", fmt.Sprintf("Barre %d vers %s", c.ID, m(c.Target))
+	case "stop":
+		return "evt.cps-suz.rods_stopped", "ok", "Arrêt des barres"
+	case "regulator":
+		text := "Régulateur : " + map[string]string{"AR": "AR (global)", "LAR": "LAR (local)", "off": "coupé"}[c.Mode]
+		if c.SetpointMW != 0 {
+			text += fmt.Sprintf(", consigne %.0f MW", c.SetpointMW)
+		}
+		return "evt.cps-suz.regulator_changed", "ok", text
+	case "az5":
+		return "evt.cps-suz.az5_engaged", "danger", "AZ-5 appuyé : toutes les barres descendent"
+	}
+	return "evt.cps-suz.unknown", "info", c.Op
 }
 
 func (b *Bank) Apply(c Command) error {

@@ -10,16 +10,31 @@ C'est une simulation : modèle à un seul nœud, ordres de grandeur plausibles, 
 ## Architecture
 
 ```
-navigateur ──ws /nats──► frontend (nginx) ──► NATS ◄──► reactor-core (Python/numpy)
-                                                  ◄──► cps-suz      (Go)
+navigateur ──ws /nats──► frontend (nginx) ──► NATS + JetStream ◄──► reactor-core (Python/numpy)
+                                                            ◄──► cps-suz      (Go)
+                                                            ◄──► alarms       (Python)
+                                                            ◄──► skala        (Go)
 ```
+
+Le système est **piloté par les événements** : aucun service n'en appelle un autre ni n'attend de réponse.
+Chacun réagit à ce que les autres publient et publie à son tour :
+
+- **états** (`plant.<service>.state`, `sim.clock`) : la télémétrie, 10 Hz, NATS simple, sans historique ;
+- **commandes** (`*.cmd`) : des intentions envoyées sans réponse attendue (fire-and-forget) ;
+- **événements** (`evt.<service>.<fait>`) : ce qui s'est passé (commande acceptée ou refusée, alarme, impression SKALA…),
+  conservés par JetStream dans le flux `PLANT_EVENTS`.
+
+L'interface rejoue ce flux depuis le début puis le suit : le journal de quart est donc le même sur tous les postes
+et survit à un rechargement de la page.
 
 | Composant | Rôle |
 |---|---|
 | `frontend/` | React + TS + Vite, Zustand, uPlot, carte SVG des 211 barres. nginx sert le build et relaie `/nats` vers le WebSocket NATS (même origine, aucune config côté navigateur). |
 | `services/reactor-core/` | Cinétique ponctuelle à 6 groupes, vide, Doppler, graphite, xénon/iode, effet de pointe des barres. Porte aussi **provisoirement** l'horloge, les 8 pompes et la turbine TG-8. |
 | `services/cps-suz/` | Les 211 barres (139 RR, 12 AR, 12 LAR, 24 USP, 24 AZ), servomoteurs à 0,4 m/s, régulateur automatique AR/LAR, AZ-5, calcul de l'ORM. |
-| NATS | Bus pub/sub + request/reply. |
+| `services/alarms/` | Les annonciateurs de la salle de commande : réévalue les règles d'exploitation de 1986 à chaque top d'horloge, publie les alarmes actives et un événement à chaque alarme qui apparaît ou disparaît. |
+| `services/skala/` | Le calculateur SKALA : l'ORM n'était pas affichée en continu. Relevé toutes les 120 s simulées, imprimé 60 s plus tard : les opérateurs pilotaient sur une valeur périmée. |
+| NATS | Bus pub/sub, JetStream (flux `PLANT_EVENTS` en mémoire, 200 messages par sujet, déclaré par chaque service au démarrage et à la reconnexion). |
 
 ### Sujets NATS
 
@@ -30,16 +45,36 @@ navigateur ──ws /nats──► frontend (nginx) ──► NATS ◄──► 
 | `plant.mcp-loops.state` | reactor-core | 8 pompes (marche, vitesse, débit, alimentation) |
 | `plant.turbine.state` | reactor-core | vannes d'arrêt, vitesse |
 | `plant.cps-suz.state` | cps-suz | `z[211]` (m, 0 = retirée), `groups[211]`, `orm`, régulateur, `az5` |
+| `plant.alarms.state` | alarms | `active: [{id, level, text}]` — 10 Hz |
 
-Commandes (request/reply, réponse `{"ok": true}` ou `{"ok": false, "error": "…"}`) :
+Commandes (publiées sans réponse ; le résultat arrive comme événement) :
 
 | Sujet | Exemples |
 |---|---|
 | `sim.clock.cmd` | `{"op":"pause"}`, `{"op":"resume"}`, `{"op":"speed","value":10}`, `{"op":"reset"}` |
 | `plant.cps-suz.cmd` | `{"op":"move_group","group":"RR","target":7,"count":10}`, `{"op":"move_rod","id":42,"target":3.5}`, `{"op":"stop"}`, `{"op":"regulator","mode":"AR","setpoint_mw":200}`, `{"op":"az5"}` |
-| `plant.cps-suz.layout` | (vide) → `[{id, group, x, y}]` |
 | `plant.mcp-loops.cmd` | `{"op":"stop_pump","pump":3}`, `{"op":"start_pump","pump":3}` |
 | `plant.turbine.cmd` | `{"op":"close_stop_valves"}` (lance l'essai) |
+
+### Événements (flux JetStream `PLANT_EVENTS`)
+
+Enveloppe commune : `{"epoch", "t", "level": "info"|"ok"|"warn"|"danger", "text"}` ; `text` est la ligne du journal.
+
+| Sujet | Émetteur | Quand |
+|---|---|---|
+| `evt.sim.reset`, `evt.sim.paused`, `evt.sim.resumed`, `evt.sim.speed_changed` | reactor-core | commande d'horloge acceptée |
+| `evt.mcp-loops.pump_started`, `evt.mcp-loops.pump_stopped` | reactor-core | pompe démarrée ou arrêtée |
+| `evt.turbine.stop_valves_closed` | reactor-core | essai lancé |
+| `evt.reactor-core.destroyed` | reactor-core | destruction du cœur |
+| `evt.cps-suz.group_moved`, `rod_moved`, `rods_stopped`, `regulator_changed`, `az5_engaged` | cps-suz | commande de barres acceptée |
+| `evt.cps-suz.layout` | cps-suz | à la connexion : `{"rods": [{id, group, x, y}]}` (disposition fixe) |
+| `evt.<service>.command_rejected` | service visé | commande refusée, raison dans `text` |
+| `evt.alarms.raised`, `evt.alarms.cleared` | alarms | alarme apparue ou disparue (`alarm` : identifiant stable) |
+| `evt.skala.orm_printout` | skala | impression de l'ORM (`orm`, `measured_t`) |
+
+```bash
+nats sub --stream PLANT_EVENTS --all 'evt.>'   # relire tout le journal (nats-box)
+```
 
 Les types TypeScript de `frontend/src/types.ts` font office de contrat.
 `epoch` change à chaque relance : cps-suz se réinitialise, reactor-core ignore les positions d'une simulation précédente.
@@ -64,14 +99,16 @@ Prérequis : [Docker](https://www.docker.com/get-started/), [Minikube](https://m
 Les images sont publiées sur Docker Hub (amd64 et arm64) :
 [`godwindows/tchernobyl-reactor-core`](https://hub.docker.com/r/godwindows/tchernobyl-reactor-core),
 [`godwindows/tchernobyl-cps-suz`](https://hub.docker.com/r/godwindows/tchernobyl-cps-suz),
+[`godwindows/tchernobyl-alarms`](https://hub.docker.com/r/godwindows/tchernobyl-alarms),
+[`godwindows/tchernobyl-skala`](https://hub.docker.com/r/godwindows/tchernobyl-skala),
 [`godwindows/tchernobyl-frontend`](https://hub.docker.com/r/godwindows/tchernobyl-frontend).
 Pour les reconstruire (facultatif) :
 
 ```bash
-for s in reactor-core cps-suz; do
-  docker buildx build --platform linux/amd64,linux/arm64 -t godwindows/tchernobyl-$s:1 --push services/$s
+for s in reactor-core cps-suz alarms skala; do
+  docker buildx build --platform linux/amd64,linux/arm64 -t godwindows/tchernobyl-$s:2 --push services/$s
 done
-docker buildx build --platform linux/amd64,linux/arm64 -t godwindows/tchernobyl-frontend:1 --push frontend
+docker buildx build --platform linux/amd64,linux/arm64 -t godwindows/tchernobyl-frontend:2 --push frontend
 ```
 
 Démarrer le cluster puis déployer (namespace `tchernobyl`, adresses du bus dans la ConfigMap `tchernobyl-config`) :
@@ -125,13 +162,15 @@ kubectl -n istio-system port-forward deployment/kiali 20001:20001     # http://l
 kubectl -n istio-system port-forward deployment/grafana 3000:3000     # http://localhost:3000
 ```
 
-`reactor-core` et `cps-suz` gardent l'état en mémoire : une réplique, stratégie `Recreate`. Le frontend est sans état (2 répliques).
+`reactor-core`, `cps-suz`, `alarms` et `skala` gardent l'état en mémoire : une réplique, stratégie `Recreate`. Le frontend est sans état (2 répliques).
 
 ## Tests
 
 ```bash
 cd services/reactor-core && pip install -r requirements-dev.txt && python -m pytest
 cd services/cps-suz && go test ./...
+cd services/alarms && pip install -r requirements-dev.txt && python -m pytest
+cd services/skala && go test ./...
 ```
 
 Les tests de physique fixent les trois comportements de référence :
@@ -149,5 +188,6 @@ Paramètres réglables en tête de `services/reactor-core/app/physics.py`.
 
 ## Pas encore modélisé
 
-Services prévus par la cible mais absents ici : `drum-separators`, `feedwater`, `electrical`, `eccs-saor`, `protections`, `skala` (ORM avec retard), `alarms` (les annonciateurs sont pour l'instant calculés dans l'interface), `scenario`, historique en base (TimescaleDB/QuestDB), JetStream.
+Services prévus par la cible mais absents ici : `drum-separators`, `feedwater`, `electrical`, `eccs-saor`, `protections`, `scenario`, historique en base (TimescaleDB/QuestDB).
+Le flux `PLANT_EVENTS` est en mémoire : un redémarrage de NATS efface le journal (les services le redéclarent, cps-suz republie la disposition).
 Pour en ajouter un, il suffit qu'il reprenne son sujet `plant.<service>.*` : reactor-core cessera alors de publier l'état correspondant.

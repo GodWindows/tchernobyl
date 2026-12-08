@@ -1,0 +1,24 @@
+# Une seule réplique : relevés en attente d'impression en mémoire.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: skala
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: skala } }
+  template:
+    metadata: { labels: { app: skala } }
+    spec:
+      securityContext: { runAsNonRoot: true }
+      containers:
+        - name: skala
+          image: tchernobyl/skala
+          envFrom: [{ configMapRef: { name: tchernobyl-config } }]
+          ports: [{ name: health, containerPort: 8084 }]
+          readinessProbe: { httpGet: { path: /readyz, port: health } }
+          livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+          resources:
+            requests: { cpu: 20m, memory: 16Mi }
+            limits: { memory: 64Mi }
