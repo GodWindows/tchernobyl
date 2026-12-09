@@ -75,20 +75,41 @@ Ordre des étapes : signer → attester la provenance → attester le SBOM → `
 Identité attendue du certificat :
 `https://github.com/GodWindows/tchernobyl/.github/workflows/ci.yml@refs/heads/main`.
 
-## 8. Lecture des preuves (à compléter après la première exécution sur `main`)
+## 8. Lecture des preuves
 
-| Preuve | Valeur | Où la trouver |
-|---|---|---|
-| Digest vérifié | `ghcr.io/godwindows/tchernobyl-alarms@sha256:…` | résumé du run (`publish`) ou `image.txt` |
-| Identité du certificat Cosign | `https://github.com/GodWindows/tchernobyl/.github/workflows/ci.yml@refs/heads/main` | sortie de `cosign verify` |
-| Dépôt et commit dans la provenance | … | commande ci-dessous |
-| Deux composants du SBOM | … | commandes de la section 5 |
-| Rapport Trivy | `https://github.com/GodWindows/tchernobyl/security/code-scanning?query=tool%3ATrivy` | Security → Code scanning |
+Run [CI #48090377066](https://github.com/GodWindows/tchernobyl/actions/runs/48090377066) sur `main`, commit `c2889ad`,
+11 jobs verts. Preuves relevées pour l'image `alarms` puis revérifiées hors de la CI (`gh attestation verify`, depuis un poste local).
+
+| Preuve | Valeur |
+|---|---|
+| Digest vérifié | `ghcr.io/godwindows/tchernobyl-alarms@sha256:8edf4087bdcf5ada4753e3139dc071602ef0e05241e2d3d16285624c9e613c2c` |
+| Identité du certificat Cosign | `https://github.com/GodWindows/tchernobyl/.github/workflows/ci.yml@refs/heads/main`, émetteur `https://token.actions.githubusercontent.com` |
+| Dépôt et commit dans la provenance | `git+https://github.com/GodWindows/tchernobyl@refs/heads/main`, `gitCommit` `c2889ad3ffef6a484707dc94a64baa1631ec198a`, workflow `.github/workflows/ci.yml`, invocation `…/actions/runs/48090377066/attempts/1` |
+| Deux composants du SBOM | `openssl 3.5.9-1~deb13u1` (`pkg:deb/debian/openssl`, paquet système) et `nats-py 2.17.0` (`pkg:pypi/nats-py`, bibliothèque applicative), parmi 97 paquets |
+| Rapport Trivy | [Code scanning, outil Trivy](https://github.com/GodWindows/tchernobyl/security/code-scanning?query=tool%3ATrivy), catégorie `trivy-alarms` |
+
+Lecture :
+
+- **Un seul objet.** Le digest est le même dans `image.txt`, dans le sujet de la signature Cosign
+  (`docker-manifest-digest`), dans le sujet des deux attestations et dans le scan Trivy. Rien n'a été résolu par tag
+  entre la construction et le scan.
+- **Une identité, sans secret.** Le certificat ne désigne pas une personne ni une clé : il désigne le fichier
+  `ci.yml` exécuté sur `refs/heads/main`. Une image signée depuis une autre branche, un fork ou un autre workflow échoue
+  à `cosign verify` avec cette identité.
+- **Une provenance rattachée au code.** La provenance relie le digest au commit `c2889ad` et au run qui l'a produit :
+  on peut remonter de l'image déployée au code source exact.
+- **Un SBOM signé.** Le SBOM n'est pas un simple fichier joint : il est attesté (prédicat `https://spdx.dev/Document/v2.3`)
+  sur le même digest, donc impossible à remplacer sans casser la vérification.
+- **Trivy informe, il ne bloque pas.** Les images Python (Debian slim) et le frontend (Alpine + nginx) remontent surtout
+  des vulnérabilités de paquets système. Les images Go sur distroless n'en ont presque pas : une base minimale réduit
+  directement la surface que Trivy doit signaler.
+
+Commandes pour refaire la lecture :
 
 ```bash
-REF=ghcr.io/godwindows/tchernobyl-alarms@sha256:...
-cosign verify --certificate-identity https://github.com/GodWindows/tchernobyl/.github/workflows/ci.yml@refs/heads/main \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com "$REF" | jq -r '.[0].optional.Subject'
+REF=ghcr.io/godwindows/tchernobyl-alarms@sha256:8edf4087bdcf5ada4753e3139dc071602ef0e05241e2d3d16285624c9e613c2c
 gh attestation verify "oci://$REF" --repo GodWindows/tchernobyl --predicate-type https://slsa.dev/provenance/v1 --format json \
   | jq -r '.[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0] | "\(.uri) \(.digest.gitCommit)"'
+gh attestation verify "oci://$REF" --repo GodWindows/tchernobyl --predicate-type https://spdx.dev/Document/v2.3
+gh run download 48090377066 -R GodWindows/tchernobyl -n sbom-alarms
 ```
